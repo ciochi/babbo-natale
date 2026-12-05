@@ -161,17 +161,17 @@ function organizer() {
     const meta = { t: $("#titolo", el).value.trim() || "Babbo Natale segreto", d: $("#data", el).value, b: $("#budget", el).value.trim() };
     const out = $("#out", el); out.classList.remove("hidden"); out.innerHTML = '<p>Preparo i codici…</p>';
     (async () => {
-      // ordine di estrazione casuale: chi gira per ultimo ha la ruota con meno nomi (quelli già usciti vengono tolti)
-      const order = ns.map((_, i) => i).sort(() => Math.random() - .5), taken = new Set(), boxes = Array(ns.length), pins = [];
+            const order = ns.map((_, i) => i), taken = new Set(), boxes = Array(ns.length), pins = [];
       for (const i of order) {
-        // tutti gli spicchi restano: si svuotano quelli di chi gira, di chi non può pescare e dei nomi già usciti
-        const blankIdx = ns.map((_, j) => j).filter((j) => j === i || taken.has(j) || forbid.has(i + ">" + j));
+        // la ruota è identica per tutti, con tutti i nomi scritti allo stesso modo: nessuno deve poter capire chi è già uscito o chi non può pescare.
+        // Il risultato è già deciso (valido per tutti), la ruota si ferma semplicemente su quello.
+        const blankIdx = [];
         const pin = String(Math.floor(Math.random() * 10000)).padStart(4, "0"); pins[i] = pin;
         boxes[i] = { n: ns[i], ...(await seal(pin, { w: ns, x: blankIdx, r: res[i] })) };
         taken.add(res[i]);
       }
       const url = base + "#" + enc({ ...meta, p: boxes });
-      out.innerHTML = `<h2>Fatto!</h2><p class="small">Un solo link per tutti. Ognuno sceglie il proprio nome, scrive il <b>suo codice</b> e gira la ruota: i nomi già usciti restano scritti ma sono spenti e barrati: la ruota si ferma solo sugli altri. Qui non compare chi ha pescato chi.</p>
+      out.innerHTML = `<h2>Fatto!</h2><p class="small">Un solo link per tutti. Ognuno sceglie il proprio nome, scrive il <b>suo codice</b> e gira la ruota: la ruota è uguale per tutti, con tutti i nomi: nessuno vede cosa è già uscito. Qui non compare chi ha pescato chi.</p>
         <button class="btn" id="cu" type="button">📋 Copia il link per tutti</button><button class="btn gold" id="wu" type="button">Manda il link su WhatsApp</button>
         <p class="small"><b>Codici personali</b> da mandare a ciascuno in privato:</p><div class="links"></div><button class="btn ghost" id="allc" type="button">Copia tutti i codici</button>`;
       const box = out.querySelector(".links"), lines = [];
