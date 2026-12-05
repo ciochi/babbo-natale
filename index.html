@@ -164,14 +164,14 @@ function organizer() {
       // ordine di estrazione casuale: chi gira per ultimo ha la ruota con meno nomi (quelli già usciti vengono tolti)
       const order = ns.map((_, i) => i).sort(() => Math.random() - .5), taken = new Set(), boxes = Array(ns.length), pins = [];
       for (const i of order) {
-        const cand = ns.map((_, j) => j).filter((j) => j !== i && !taken.has(j) && !forbid.has(i + ">" + j) || j === res[i]).filter((j, k, arr) => arr.indexOf(j) === k);
-        const wheel = cand.map((j) => ns[j]), r = cand.indexOf(res[i]);
+        // tutti gli spicchi restano: si svuotano quelli di chi gira, di chi non può pescare e dei nomi già usciti
+        const blankIdx = ns.map((_, j) => j).filter((j) => j === i || taken.has(j) || forbid.has(i + ">" + j));
         const pin = String(Math.floor(Math.random() * 10000)).padStart(4, "0"); pins[i] = pin;
-        boxes[i] = { n: ns[i], ...(await seal(pin, { w: wheel, r })) };
+        boxes[i] = { n: ns[i], ...(await seal(pin, { w: ns, x: blankIdx, r: res[i] })) };
         taken.add(res[i]);
       }
       const url = base + "#" + enc({ ...meta, p: boxes });
-      out.innerHTML = `<h2>Fatto!</h2><p class="small">Un solo link per tutti. Ognuno sceglie il proprio nome, scrive il <b>suo codice</b> e gira la ruota: a ogni estrazione i nomi già usciti spariscono dalla ruota dei successivi. Qui non compare chi ha pescato chi.</p>
+      out.innerHTML = `<h2>Fatto!</h2><p class="small">Un solo link per tutti. Ognuno sceglie il proprio nome, scrive il <b>suo codice</b> e gira la ruota: gli spicchi dei nomi già usciti restano ma si svuotano. Qui non compare chi ha pescato chi.</p>
         <button class="btn" id="cu" type="button">📋 Copia il link per tutti</button><button class="btn gold" id="wu" type="button">Manda il link su WhatsApp</button>
         <p class="small"><b>Codici personali</b> da mandare a ciascuno in privato:</p><div class="links"></div><button class="btn ghost" id="allc" type="button">Copia tutti i codici</button>`;
       const box = out.querySelector(".links"), lines = [];
@@ -193,13 +193,15 @@ function organizer() {
 
 // ---------- ruota ----------
 const PALETTE = ["#c8312b", "#1f7a4f", "#f4c95d", "#ffffff", "#8e1f1b", "#2f9e69"];
-function drawWheel(ctx, names, size, rot) {
+function drawWheel(ctx, names, size, rot, blank) {
+  blank = blank || [];
   const n = names.length, R = size / 2 - 8, cx = size / 2, cy = size / 2, a = (Math.PI * 2) / n;
   ctx.clearRect(0, 0, size, size);
   ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot);
   for (let i = 0; i < n; i++) {
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, i * a - Math.PI / 2 - a / 2, (i + 1) * a - Math.PI / 2 - a / 2); ctx.closePath();
-    const col = PALETTE[i % PALETTE.length]; ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fffaf0"; ctx.stroke();
+    const col = PALETTE[i % PALETTE.length], empty = blank.includes(i); ctx.fillStyle = col; ctx.globalAlpha = empty ? 0.22 : 1; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.strokeStyle = empty ? "rgba(255,250,240,.55)" : "#fffaf0"; ctx.stroke();
+    if (empty) { ctx.save(); ctx.rotate(i * a); ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.font = `800 ${Math.max(16, R / 9)}px Nunito, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.translate(0, -R * 0.72); ctx.fillText("❄", 0, 0); ctx.restore(); continue; }
     ctx.save(); ctx.rotate(i * a); ctx.textAlign = "right"; ctx.textBaseline = "middle";
     ctx.fillStyle = col === "#ffffff" || col === "#f4c95d" ? "#2a1a14" : "#ffffff";
     ctx.font = `800 ${Math.max(14, Math.min(26, R / (n > 8 ? 9 : 7)))}px Nunito, sans-serif`;
@@ -224,7 +226,7 @@ function fanfare() { try { audio = audio || new (window.AudioContext || window.w
 function player(data) { wheelScreen(data); }
 function wheelScreen(data) {
   document.title = data.t + " · " + data.g;
-  const names = data.n, n = names.length, storeKey = "bn:" + location.hash.slice(1).slice(-24);
+  const names = data.n, blank = data.x || [], n = names.length, storeKey = "bn:" + location.hash.slice(1).slice(-24);
   if (n < 1) { app.replaceChildren(h(`<div class="card"><h2>Niente da estrarre</h2></div>`)); return; }
   const when = data.d ? new Date(data.d + "T00:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }) : "";
   const el = h(`<div class="stage">
@@ -236,7 +238,7 @@ function wheelScreen(data) {
     <footer>Babbo Natale segreto</footer></div>`);
   app.replaceChildren(el);
   const cv = $("#wheel", el), dpr = Math.min(2, devicePixelRatio || 1), box = $(".wheelbox", el); let size = 0, rot = 0;
-  const fit = () => { size = Math.round(box.getBoundingClientRect().width); cv.width = size * dpr; cv.height = size * dpr; const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); drawWheel(ctx, names, size, rot); };
+  const fit = () => { size = Math.round(box.getBoundingClientRect().width); cv.width = size * dpr; cv.height = size * dpr; const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); drawWheel(ctx, names, size, rot, blank); };
   fit(); addEventListener("resize", fit);
   const ctx = cv.getContext("2d");
   const slice = (Math.PI * 2) / n;
@@ -249,7 +251,7 @@ function wheelScreen(data) {
     const t0 = performance.now(), dur = 6200; let lastTick = -1; const start = from;
     (function frame(t) {
       const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 4);
-      rot = start + (to - start) * e; drawWheel(ctx, names, size, rot);
+      rot = start + (to - start) * e; drawWheel(ctx, names, size, rot, blank);
       const idx = Math.floor((-rot / slice + .5)); if (idx !== lastTick) { lastTick = idx; tickSound(); if (navigator.vibrate) navigator.vibrate(8); }
       if (k < 1) requestAnimationFrame(frame); else {
         spinning = false;
@@ -260,7 +262,7 @@ function wheelScreen(data) {
   }
   $("#spin", el).onclick = () => spin(true);
   $("#again", el).onclick = () => { const rev = $("#rev", el); rev.classList.remove("on"); $("#spin", el).classList.remove("hidden"); $("#spin", el).disabled = false; $("#spin", el).textContent = "🎡 Gira ancora"; $("#spin", el).onclick = () => spin(true); };
-  window.__bn = { names, r: data.r, state: () => ({ rot, spinning }) };
+  window.__bn = { names, blank, r: data.r, state: () => ({ rot, spinning }) };
 }
 
 
@@ -279,7 +281,7 @@ function picker(data) {
   const go = async () => {
     const pin = $("#pin", el).value.trim(); if (sel === null || pin.length < 4) { $("#perr", el).textContent = "Scrivi le 4 cifre."; return; }
     $("#ok", el).disabled = true;
-    try { const r = await unseal(pin, data.p[sel]); wheelScreen({ t: data.t, d: data.d, b: data.b, g: data.p[sel].n, n: r.w, r: r.r }); }
+    try { const r = await unseal(pin, data.p[sel]); wheelScreen({ t: data.t, d: data.d, b: data.b, g: data.p[sel].n, n: r.w, x: r.x, r: r.r }); }
     catch { $("#perr", el).textContent = "Codice sbagliato, riprova."; $("#ok", el).disabled = false; }
   };
   $("#ok", el).onclick = go; $("#pin", el).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
