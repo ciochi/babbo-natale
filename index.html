@@ -73,6 +73,24 @@ const h = (html) => { const t = document.createElement("template"); t.innerHTML 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const app = $("#app");
 
+
+// ---------- cifratura: ogni persona ha un codice a 4 cifre; nel link ci sono solo cassette cifrate ----------
+const b64 = (u8) => { let bin = ""; u8.forEach((b) => (bin += String.fromCharCode(b))); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64 = (str) => Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+async function keyFrom(pin, salt) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function seal(pin, obj) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await keyFrom(pin, salt), new TextEncoder().encode(JSON.stringify(obj))));
+  return { s: b64(salt), i: b64(iv), c: b64(ct) };
+}
+async function unseal(pin, box) {
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(box.i) }, await keyFrom(pin, unb64(box.s)), unb64(box.c));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
 // ---------- neve ----------
 (function snow() {
   const c = $("#snow"), x = c.getContext("2d"); let W, H, f = [];
@@ -141,21 +159,34 @@ function organizer() {
     if (!res) { err.textContent = "Con queste esclusioni non si riesce a fare un sorteggio: togline qualcuna."; return; }
     const base = location.href.split("#")[0];
     const meta = { t: $("#titolo", el).value.trim() || "Babbo Natale segreto", d: $("#data", el).value, b: $("#budget", el).value.trim() };
-    const out = $("#out", el); out.classList.remove("hidden");
-    out.innerHTML = `<h2>Ecco i link</h2><p class="small">Manda a ciascuno <b>solo il suo</b>. Qui non compare chi ha pescato chi.</p><div class="links"></div><button class="btn gold" id="all" type="button">Copia tutti (nome: link)</button>`;
-    const box = out.querySelector(".links"); const lines = [];
-    ns.forEach((g, i) => {
-      const others = ns.filter((_, j) => j !== i); const r = others.indexOf(ns[res[i]]);
-      const url = base + "#" + enc({ ...meta, g, n: others, r });
-      lines.push(g + ": " + url);
-      const row = h(`<div class="link"><b>${esc(g)}</b><span class="acts"><button class="btn ghost" type="button">Copia</button><button class="btn" type="button">WhatsApp</button></span></div>`);
-      const [cp, wa] = row.querySelectorAll("button");
-      cp.onclick = async () => { try { await navigator.clipboard.writeText(url); cp.textContent = "Copiato ✓"; } catch { prompt("Copia il link:", url); } setTimeout(() => (cp.textContent = "Copia"), 1500); };
-      wa.onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(`🎅 ${meta.t}: ${g}, apri il tuo link e gira la ruota per scoprire a chi devi fare il regalo!\n${url}`), "_blank");
-      box.append(row);
-    });
-    $("#all", out).onclick = async (e) => { try { await navigator.clipboard.writeText(lines.join("\n\n")); e.target.textContent = "Copiato ✓"; } catch { prompt("Copia:", lines.join("\n")); } };
-    out.scrollIntoView({ behavior: "smooth" });
+    const out = $("#out", el); out.classList.remove("hidden"); out.innerHTML = '<p>Preparo i codici…</p>';
+    (async () => {
+      // ordine di estrazione casuale: chi gira per ultimo ha la ruota con meno nomi (quelli già usciti vengono tolti)
+      const order = ns.map((_, i) => i).sort(() => Math.random() - .5), taken = new Set(), boxes = Array(ns.length), pins = [];
+      for (const i of order) {
+        const cand = ns.map((_, j) => j).filter((j) => j !== i && !taken.has(j) && !forbid.has(i + ">" + j) || j === res[i]).filter((j, k, arr) => arr.indexOf(j) === k);
+        const wheel = cand.map((j) => ns[j]), r = cand.indexOf(res[i]);
+        const pin = String(Math.floor(Math.random() * 10000)).padStart(4, "0"); pins[i] = pin;
+        boxes[i] = { n: ns[i], ...(await seal(pin, { w: wheel, r })) };
+        taken.add(res[i]);
+      }
+      const url = base + "#" + enc({ ...meta, p: boxes });
+      out.innerHTML = `<h2>Fatto!</h2><p class="small">Un solo link per tutti. Ognuno sceglie il proprio nome, scrive il <b>suo codice</b> e gira la ruota: a ogni estrazione i nomi già usciti spariscono dalla ruota dei successivi. Qui non compare chi ha pescato chi.</p>
+        <button class="btn" id="cu" type="button">📋 Copia il link per tutti</button><button class="btn gold" id="wu" type="button">Manda il link su WhatsApp</button>
+        <p class="small"><b>Codici personali</b> da mandare a ciascuno in privato:</p><div class="links"></div><button class="btn ghost" id="allc" type="button">Copia tutti i codici</button>`;
+      const box = out.querySelector(".links"), lines = [];
+      ns.forEach((g, i) => {
+        lines.push(g + ": " + pins[i]);
+        const row = h(`<div class="link"><b>${esc(g)}</b><span class="acts"><code style="font-size:20px;font-weight:800;letter-spacing:.12em">${pins[i]}</code><button class="btn" type="button">WhatsApp</button></span></div>`);
+        row.querySelector("button").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(`🎅 ${meta.t}: ${g}, il tuo codice segreto è ${pins[i]}. Apri il link, scegli il tuo nome, scrivi il codice e gira la ruota:\n${url}`), "_blank");
+        box.append(row);
+      });
+      const copy = async (t, btn, ok) => { try { await navigator.clipboard.writeText(t); const o = btn.textContent; btn.textContent = "Copiato ✓"; setTimeout(() => (btn.textContent = o), 1600); } catch { prompt("Copia:", t); } };
+      $("#cu", out).onclick = (e) => copy(url, e.target);
+      $("#wu", out).onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(`🎅 ${meta.t}${meta.d ? "\n📅 " + meta.d : ""}${meta.b ? "\n💶 Budget: " + meta.b : ""}\nApri il link, scegli il tuo nome, scrivi il codice che ti mando in privato e gira la ruota per scoprire a chi fare il regalo:\n${url}`), "_blank");
+      $("#allc", out).onclick = (e) => copy(lines.join("\n"), e.target);
+      out.scrollIntoView({ behavior: "smooth" });
+    })();
   };
   app.replaceChildren(el); refresh();
 }
@@ -190,9 +221,11 @@ let audio; function tickSound() { try { audio = audio || new (window.AudioContex
 function fanfare() { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); [523, 659, 784, 1046].forEach((f, i) => { const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = f; o.type = "triangle"; const t0 = audio.currentTime + i * .13; g.gain.setValueAtTime(.001, t0); g.gain.exponentialRampToValueAtTime(.14, t0 + .02); g.gain.exponentialRampToValueAtTime(.001, t0 + .4); o.connect(g).connect(audio.destination); o.start(t0); o.stop(t0 + .45); }); } catch {} }
 
 // ---------- schermata del partecipante: ruota ----------
-function player(data) {
+function player(data) { wheelScreen(data); }
+function wheelScreen(data) {
   document.title = data.t + " · " + data.g;
   const names = data.n, n = names.length, storeKey = "bn:" + location.hash.slice(1).slice(-24);
+  if (n < 1) { app.replaceChildren(h(`<div class="card"><h2>Niente da estrarre</h2></div>`)); return; }
   const when = data.d ? new Date(data.d + "T00:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }) : "";
   const el = h(`<div class="stage">
     <div><h1>🎅 ${esc(data.t)}</h1><p class="sub">Ciao <b>${esc(data.g)}</b>! ${when ? "Si festeggia " + esc(when) + ". " : ""}${data.b ? "Budget: " + esc(data.b) + "." : ""}</p></div>
@@ -230,10 +263,32 @@ function player(data) {
   window.__bn = { names, r: data.r, state: () => ({ rot, spinning }) };
 }
 
+
+// ---------- link unico: chi sei? codice, poi la ruota ----------
+function picker(data) {
+  document.title = data.t;
+  const when = data.d ? new Date(data.d + "T00:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }) : "";
+  const el = h(`<div class="stage" style="width:100%">
+    <div><h1>🎅 ${esc(data.t)}</h1><p class="sub">${when ? "Si festeggia " + esc(when) + ". " : ""}${data.b ? "Budget: " + esc(data.b) + "." : ""}</p></div>
+    <section class="card" style="width:100%"><h2 style="color:#c8312b">Chi sei?</h2><div class="chips" id="who"></div>
+      <div id="pinbox" class="hidden" style="display:flex;flex-direction:column;gap:10px"><label for="pin">Ciao <span id="nm"></span>! Scrivi il tuo codice a 4 cifre</label><input id="pin" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••" style="font-size:28px;text-align:center;letter-spacing:.4em"><p class="err" id="perr"></p><button class="btn" id="ok" type="button">Apri la ruota</button></div>
+    </section><footer>Il codice te l'ha mandato in privato chi organizza.</footer></div>`);
+  app.replaceChildren(el);
+  let sel = null; const who = $("#who", el), pinbox = $("#pinbox", el);
+  data.p.forEach((b, i) => { const c = h(`<button class="chip" type="button" style="border:0;font:inherit;font-weight:800;font-size:18px;padding:10px 18px;min-height:46px;cursor:pointer">${esc(b.n)}</button>`); c.onclick = () => { sel = i; who.querySelectorAll("button").forEach((x) => (x.style.background = "")); c.style.background = "#f4c95d"; $("#nm", el).textContent = b.n; pinbox.classList.remove("hidden"); $("#pin", el).value = ""; $("#perr", el).textContent = ""; $("#pin", el).focus(); }; who.append(c); });
+  const go = async () => {
+    const pin = $("#pin", el).value.trim(); if (sel === null || pin.length < 4) { $("#perr", el).textContent = "Scrivi le 4 cifre."; return; }
+    $("#ok", el).disabled = true;
+    try { const r = await unseal(pin, data.p[sel]); wheelScreen({ t: data.t, d: data.d, b: data.b, g: data.p[sel].n, n: r.w, r: r.r }); }
+    catch { $("#perr", el).textContent = "Codice sbagliato, riprova."; $("#ok", el).disabled = false; }
+  };
+  $("#ok", el).onclick = go; $("#pin", el).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+}
+
 function route() {
   const hash = location.hash.slice(1);
   if (!hash) return organizer();
-  try { const d = dec(hash); if (!d || !Array.isArray(d.n) || typeof d.r !== "number") throw 0; player(d); }
+  try { const d = dec(hash); if (d && Array.isArray(d.p)) picker(d); else if (d && Array.isArray(d.n) && typeof d.r === "number") player(d); else throw 0; }
   catch { app.replaceChildren(h(`<div class="card"><h2>Link non valido</h2><p style="color:#2a1a14">Questo link sembra incompleto: chiedi a chi organizza di rimandartelo intero.</p></div>`)); }
 }
 addEventListener("hashchange", route);
